@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import WelcomeScreen from "@/components/WelcomeScreen";
 import PlayerSetup from "@/components/PlayerSetup";
 import GameScreen from "@/components/GameScreen";
@@ -11,9 +12,34 @@ interface Player {
   score: number;
 }
 
+interface Song {
+  id: string;
+  title: string;
+  artist: string;
+  year: number;
+  audioUrl: string | null;
+}
+
 export default function Home() {
   const [gameState, setGameState] = useState<GameState>("welcome");
   const [players, setPlayers] = useState<Player[]>([]);
+  const [songs, setSongs] = useState<Song[]>([]);
+
+  const { data: fetchedSongs, isLoading } = useQuery<Song[]>({
+    queryKey: ["/api/songs/random"],
+    queryFn: async () => {
+      const response = await fetch("/api/songs/random?count=5");
+      if (!response.ok) throw new Error("Failed to fetch songs");
+      return response.json();
+    },
+    enabled: gameState === "playing" && songs.length === 0,
+  });
+
+  useEffect(() => {
+    if (fetchedSongs && songs.length === 0) {
+      setSongs(fetchedSongs);
+    }
+  }, [fetchedSongs, songs.length]);
 
   const handleStartGame = () => {
     setGameState("setup");
@@ -25,6 +51,7 @@ export default function Home() {
       score: 0,
     }));
     setPlayers(initialPlayers);
+    setSongs([]);
     setGameState("playing");
   };
 
@@ -35,15 +62,27 @@ export default function Home() {
 
   const handlePlayAgain = () => {
     setPlayers([]);
+    setSongs([]);
     setGameState("welcome");
   };
+
+  if (gameState === "playing" && (isLoading || songs.length === 0)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center space-y-4">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+          <p className="text-lg text-muted-foreground">Загрузка песен...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
       {gameState === "welcome" && <WelcomeScreen onStart={handleStartGame} />}
       {gameState === "setup" && <PlayerSetup onStartGame={handlePlayersReady} />}
       {gameState === "playing" && (
-        <GameScreen players={players} onGameEnd={handleGameEnd} />
+        <GameScreen players={players} songs={songs} onGameEnd={handleGameEnd} />
       )}
       {gameState === "finished" && (
         <FinalResults players={players} onPlayAgain={handlePlayAgain} />

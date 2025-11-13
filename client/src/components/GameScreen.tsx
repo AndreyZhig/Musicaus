@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import SongCard from "./SongCard";
 import AudioPlayer from "./AudioPlayer";
 import GuessInputs from "./GuessInputs";
@@ -12,6 +14,14 @@ interface Player {
   score: number;
 }
 
+interface Song {
+  id: string;
+  title: string;
+  artist: string;
+  year: number;
+  audioUrl: string | null;
+}
+
 interface PlayerGuess {
   playerName: string;
   year: number;
@@ -23,10 +33,11 @@ interface PlayerGuess {
 
 interface GameScreenProps {
   players: Player[];
+  songs: Song[];
   onGameEnd: (players: Player[]) => void;
 }
 
-export default function GameScreen({ players: initialPlayers, onGameEnd }: GameScreenProps) {
+export default function GameScreen({ players: initialPlayers, songs, onGameEnd }: GameScreenProps) {
   const [players, setPlayers] = useState(initialPlayers);
   const [currentPlayerIndex, setCurrentPlayerIndex] = useState(0);
   const [round, setRound] = useState(1);
@@ -34,66 +45,74 @@ export default function GameScreen({ players: initialPlayers, onGameEnd }: GameS
   const [guesses, setGuesses] = useState<PlayerGuess[]>([]);
   const [allGuessesSubmitted, setAllGuessesSubmitted] = useState(false);
   
-  const currentSong = {
-    title: "Группа Крови",
-    artist: "Кино",
-    year: 1988,
-  };
+  const currentSong = songs[round - 1] || songs[0];
+
+  const calculateScoresMutation = useMutation({
+    mutationFn: async (data: {
+      songId: string;
+      correctAnswer: { year: number; title: string; artist: string };
+      guesses: Array<{ playerName: string; year: number; title?: string; artist?: string }>;
+    }) => {
+      const response = await apiRequest("POST", "/api/game/calculate-scores", data);
+      return response.json();
+    },
+    onSuccess: (data: { results: PlayerGuess[] }) => {
+      setGuesses(data.results);
+      
+      const updatedPlayers = players.map((player) => {
+        const playerGuess = data.results.find((g) => g.playerName === player.name);
+        if (!playerGuess) return player;
+
+        return {
+          ...player,
+          score: player.score + playerGuess.pointsEarned,
+        };
+      });
+
+      setPlayers(updatedPlayers);
+      setShowResults(true);
+    },
+  });
 
   const handleGuessSubmit = (guess: { year: number; title?: string; artist?: string }) => {
     const currentPlayer = players[currentPlayerIndex];
-    const yearDifference = Math.abs(guess.year - currentSong.year);
-    
-    let pointsEarned = 0;
-    if (guess.year === currentSong.year && guess.title === currentSong.title && guess.artist === currentSong.artist) {
-      pointsEarned = 3;
-    }
 
-    const newGuess: PlayerGuess = {
+    const newGuess = {
       playerName: currentPlayer.name,
       year: guess.year,
       title: guess.title,
       artist: guess.artist,
-      pointsEarned,
-      yearDifference,
     };
 
-    const updatedGuesses = [...guesses, newGuess];
+    const updatedGuesses = [...guesses, newGuess as PlayerGuess];
     setGuesses(updatedGuesses);
 
     if (currentPlayerIndex < players.length - 1) {
       setCurrentPlayerIndex(currentPlayerIndex + 1);
     } else {
       setAllGuessesSubmitted(true);
-      calculateScores(updatedGuesses);
+      
+      const allPlayerGuesses = [...guesses, newGuess].map((g) => ({
+        playerName: g.playerName,
+        year: g.year,
+        title: g.title,
+        artist: g.artist,
+      }));
+
+      calculateScoresMutation.mutate({
+        songId: currentSong.id,
+        correctAnswer: {
+          year: currentSong.year,
+          title: currentSong.title,
+          artist: currentSong.artist,
+        },
+        guesses: allPlayerGuesses,
+      });
     }
   };
 
-  const calculateScores = (allGuesses: PlayerGuess[]) => {
-    const closestGuess = [...allGuesses].sort((a, b) => a.yearDifference - b.yearDifference)[0];
-    
-    const updatedPlayers = players.map((player) => {
-      const playerGuess = allGuesses.find((g) => g.playerName === player.name);
-      if (!playerGuess) return player;
-
-      let points = playerGuess.pointsEarned;
-      if (playerGuess === closestGuess && points === 0) {
-        points = 1;
-        playerGuess.pointsEarned = 1;
-      }
-
-      return {
-        ...player,
-        score: player.score + points,
-      };
-    });
-
-    setPlayers(updatedPlayers);
-    setShowResults(true);
-  };
-
   const handleNextRound = () => {
-    if (round >= 5) {
+    if (round >= songs.length) {
       onGameEnd(players);
     } else {
       setRound(round + 1);
@@ -111,7 +130,7 @@ export default function GameScreen({ players: initialPlayers, onGameEnd }: GameS
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
           <Badge variant="secondary" className="text-lg px-4 py-2">
-            Раунд {round}/5
+            Раунд {round}/{songs.length}
           </Badge>
           <div className="flex items-center gap-2 text-muted-foreground">
             <Users className="w-5 h-5" />
